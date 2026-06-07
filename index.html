@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>電球コスト LED vs 蛍光 vs 白熱</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-gray-900 min-h-screen">
+<header class="bg-amber-600 text-white p-4">
+  <h1 class="text-xl font-bold">電球コスト LED vs 蛍光 vs 白熱</h1>
+  <p class="text-sm opacity-90">3方式の電気代+電球代+CO2排出量を1年/3年/10年で比較</p>
+</header>
+
+<main class="max-w-5xl mx-auto p-4 space-y-6">
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="in-h">
+    <h2 id="in-h" class="text-lg font-bold mb-3">共通条件</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label for="lm" class="block font-semibold mb-1">明るさ目安 (lm)</label>
+        <select id="lm" class="w-full border rounded p-2">
+          <option value="800">800 lm（60W相当）</option>
+          <option value="1000" selected>1000 lm（標準）</option>
+          <option value="1500">1500 lm（明るめ）</option>
+          <option value="2500">2500 lm（広間）</option>
+        </select>
+      </div>
+      <div>
+        <label for="hours" class="block font-semibold mb-1">1日点灯時間 (h)</label>
+        <input id="hours" type="number" min="0" max="24" step="0.5" value="5" class="w-full border rounded p-2">
+      </div>
+      <div>
+        <label for="price" class="block font-semibold mb-1">電力単価 (円/kWh)</label>
+        <input id="price" type="number" min="10" max="100" step="0.1" value="31" class="w-full border rounded p-2">
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="bulb-h">
+    <h2 id="bulb-h" class="text-lg font-bold mb-3">電球パラメータ</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" aria-label="電球パラメータ入力">
+        <thead class="bg-amber-50">
+          <tr>
+            <th class="p-2 text-left">種別</th>
+            <th class="p-2 text-right w-24">ワット数 (W)</th>
+            <th class="p-2 text-right w-28">寿命 (時間)</th>
+            <th class="p-2 text-right w-28">初期費用 (円)</th>
+          </tr>
+        </thead>
+        <tbody id="bulbs"></tbody>
+      </table>
+    </div>
+    <div class="mt-4 flex gap-2 flex-wrap">
+      <button id="calc" class="bg-amber-600 text-white px-4 py-2 rounded hover:bg-amber-700">計算</button>
+      <button id="save" class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700">保存</button>
+      <button id="reset" class="bg-red-50 text-red-700 px-4 py-2 rounded border border-red-200">初期化</button>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="out-h" aria-live="polite">
+    <h2 id="out-h" class="text-lg font-bold mb-3">比較結果</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" aria-label="期間別合計コスト">
+        <thead class="bg-amber-50">
+          <tr>
+            <th class="p-2 text-left">種別</th>
+            <th class="p-2 text-right">年間kWh</th>
+            <th class="p-2 text-right">1年合計</th>
+            <th class="p-2 text-right">3年合計</th>
+            <th class="p-2 text-right">10年合計</th>
+            <th class="p-2 text-right">10年CO2 (kg)</th>
+          </tr>
+        </thead>
+        <tbody id="outRows"></tbody>
+      </table>
+    </div>
+    <p id="winner" class="mt-3 text-base font-bold text-amber-700"></p>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="chart-h">
+    <h2 id="chart-h" class="text-lg font-bold mb-3">10年合計コスト 棒グラフ</h2>
+    <div id="chart" role="img" aria-label="10年合計コスト棒グラフ"></div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4 text-sm" aria-labelledby="note-h">
+    <h2 id="note-h" class="font-bold mb-2">計算ロジック</h2>
+    <ul class="list-disc pl-5 space-y-1 text-gray-700">
+      <li>年間使用時間 = 1日点灯時間 × 365</li>
+      <li>年間kWh = ワット数 × 年間使用時間 ÷ 1000</li>
+      <li>電気代 = 年間kWh × 電力単価 × 年数</li>
+      <li>電球代 = ceil(年数 × 年間使用時間 ÷ 寿命) × 初期費用</li>
+      <li>CO2排出量 = 年間kWh × 年数 × 0.5 kg-CO2/kWh</li>
+    </ul>
+    <p class="mt-2 text-xs text-gray-500">注記: 寿命・ワット数・電力単価・CO2係数（電源構成により変動）は地域・機種により異なる目安値です。</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const KEY = "light-bulb-cost-led-vs-v1";
+const CO2 = 0.5; // kg-CO2/kWh
+
+const DEFAULTS = {
+  "LED":     { w: 10,  life: 40000, cost: 1500 },
+  "蛍光灯":  { w: 18,  life: 10000, cost: 800 },
+  "白熱電球":{ w: 100, life: 1000,  cost: 200 },
+};
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+
+function renderBulbs(state){
+  const tb = document.getElementById("bulbs");
+  tb.innerHTML = "";
+  Object.entries(DEFAULTS).forEach(([name, d]) => {
+    const s = state[name] || d;
+    const tr = document.createElement("tr");
+    tr.className = "border-t";
+    tr.dataset.name = name;
+    tr.innerHTML = `
+      <td class="p-2 font-semibold">${name}</td>
+      <td class="p-2"><input type="number" step="0.5" min="0.5" max="500" class="w-full border rounded p-1 text-right b-w" value="${s.w}" aria-label="${name} ワット数"></td>
+      <td class="p-2"><input type="number" step="100" min="100" max="100000" class="w-full border rounded p-1 text-right b-life" value="${s.life}" aria-label="${name} 寿命時間"></td>
+      <td class="p-2"><input type="number" step="10" min="0" max="100000" class="w-full border rounded p-1 text-right b-cost" value="${s.cost}" aria-label="${name} 初期費用"></td>`;
+    tb.appendChild(tr);
+    tr.querySelectorAll("input").forEach(el => el.addEventListener("input", calc));
+  });
+}
+
+function readBulbs(){
+  const out = {};
+  document.querySelectorAll("#bulbs tr").forEach(tr => {
+    out[tr.dataset.name] = {
+      w: parseFloat(tr.querySelector(".b-w").value) || 0,
+      life: parseFloat(tr.querySelector(".b-life").value) || 1,
+      cost: parseFloat(tr.querySelector(".b-cost").value) || 0,
+    };
+  });
+  return out;
+}
+
+function calc(){
+  const hours = parseFloat(document.getElementById("hours").value) || 0;
+  const price = parseFloat(document.getElementById("price").value) || 0;
+  const yearH = hours * 365;
+  const bulbs = readBulbs();
+  const periods = [1, 3, 10];
+
+  const rows = Object.entries(bulbs).map(([name, b]) => {
+    const yearKwh = b.w * yearH / 1000;
+    const data = {};
+    periods.forEach(y => {
+      const electric = yearKwh * price * y;
+      const totalHours = y * yearH;
+      const bulbsNeeded = Math.max(1, Math.ceil(totalHours / Math.max(1, b.life)));
+      const bulbCost = bulbsNeeded * b.cost;
+      data[y] = { electric, bulbCost, total: electric + bulbCost, bulbsNeeded };
+    });
+    const co2_10 = yearKwh * 10 * CO2;
+    return { name, yearKwh, data, co2_10 };
+  });
+
+  const tb = document.getElementById("outRows");
+  tb.innerHTML = "";
+  const min10 = Math.min(...rows.map(r => r.data[10].total));
+  rows.forEach(r => {
+    const isWin = r.data[10].total === min10;
+    const tr = document.createElement("tr");
+    tr.className = "border-t" + (isWin ? " bg-amber-50" : "");
+    tr.innerHTML = `
+      <td class="p-2 font-semibold">${r.name}${isWin?' <span class="text-amber-600 text-xs">★最安</span>':''}</td>
+      <td class="p-2 text-right font-mono">${r.yearKwh.toFixed(1)}</td>
+      <td class="p-2 text-right font-mono">¥${Math.round(r.data[1].total).toLocaleString()}</td>
+      <td class="p-2 text-right font-mono">¥${Math.round(r.data[3].total).toLocaleString()}</td>
+      <td class="p-2 text-right font-mono font-bold ${isWin?'text-amber-700':''}">¥${Math.round(r.data[10].total).toLocaleString()}</td>
+      <td class="p-2 text-right font-mono">${r.co2_10.toFixed(1)}</td>`;
+    tb.appendChild(tr);
+  });
+
+  const sorted = [...rows].sort((a,b) => a.data[10].total - b.data[10].total);
+  const win = sorted[0], lose = sorted[sorted.length-1];
+  const diff = lose.data[10].total - win.data[10].total;
+  document.getElementById("winner").textContent = rows.length >= 2 ? `10年比較: ${win.name} が ${lose.name} より ¥${Math.round(diff).toLocaleString()} 安い` : "";
+
+  drawChart(rows);
+}
+
+function drawChart(rows){
+  const w = 700, barH = 36, gap = 14, padL = 100, padR = 80, padT = 10;
+  const h = padT + rows.length * (barH + gap);
+  const max = Math.max(1, ...rows.map(r => r.data[10].total));
+  const barW = w - padL - padR;
+  const colors = { "LED":"#d97706", "蛍光灯":"#0ea5e9", "白熱電球":"#dc2626" };
+  let svg = `<svg viewBox="0 0 ${w} ${Math.max(60,h)}" class="w-full" preserveAspectRatio="xMinYMin meet" role="img">`;
+  rows.forEach((r,i) => {
+    const y = padT + i * (barH + gap);
+    const bw = (r.data[10].total / max) * barW;
+    const c = colors[r.name] || "#9ca3af";
+    svg += `<text x="${padL-6}" y="${y+barH/2+4}" text-anchor="end" font-size="13" font-weight="bold">${escapeHtml(r.name)}</text>`;
+    svg += `<rect x="${padL}" y="${y}" width="${bw}" height="${barH}" fill="${c}" rx="4"/>`;
+    svg += `<text x="${padL+bw+6}" y="${y+barH/2+4}" font-size="12" fill="#374151">¥${Math.round(r.data[10].total).toLocaleString()}</text>`;
+  });
+  svg += `</svg>`;
+  document.getElementById("chart").innerHTML = svg;
+}
+
+function loadStore(){ try { return JSON.parse(localStorage.getItem(KEY)||"null"); } catch(e){ return null; } }
+function saveStore(d){ localStorage.setItem(KEY, JSON.stringify(d)); }
+
+document.getElementById("calc").addEventListener("click", calc);
+document.getElementById("save").addEventListener("click", () => {
+  saveStore({
+    hours: document.getElementById("hours").value,
+    price: document.getElementById("price").value,
+    lm: document.getElementById("lm").value,
+    bulbs: readBulbs(),
+  });
+  alert("保存しました");
+});
+document.getElementById("reset").addEventListener("click", () => {
+  if (!confirm("初期化します")) return;
+  localStorage.removeItem(KEY);
+  location.reload();
+});
+["hours","price","lm"].forEach(id => document.getElementById(id).addEventListener("input", calc));
+
+// init
+const stored = loadStore();
+if (stored){
+  if (stored.hours) document.getElementById("hours").value = stored.hours;
+  if (stored.price) document.getElementById("price").value = stored.price;
+  if (stored.lm) document.getElementById("lm").value = stored.lm;
+  renderBulbs(stored.bulbs || {});
+} else {
+  renderBulbs({});
+}
+calc();
+</script>
+</body>
+</html>
